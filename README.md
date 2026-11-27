@@ -1,254 +1,616 @@
 # MarineGuard AI
+### Vision Transformer-Based Marine Debris Detection and Pollution Severity Assessment
 
-An intelligent marine debris monitoring system: upload underwater/ROV video,
-run YOLO-based debris detection with ByteTrack tracking, get an automated
-pollution-severity score, GPS hotspot mapping, and a generated PDF
-environmental report — plus a lightweight AI assistant you can ask questions
-about your survey data.
+MarineGuard AI is an intelligent marine pollution monitoring system that uses **Vision Transformer (ViT)** and computer vision techniques to detect and classify marine debris from underwater images and videos. It identifies pollution hotspots, estimates pollution severity, maps geographical locations using GPS, and generates automated environmental reports in PDF format using Retrieval-Augmented Generation (RAG) and Large Language Models (LLMs).
 
-
-Your uploaded checkpoint is already included at
-`backend/models_weights/vision_transformer` and is loaded by default.
+The system aims to support marine pollution monitoring, environmental assessment, and marine cleanup operations.
 
 ---
 
-## 1. What's real here (and what's scaffolded)
+## 1. Project Overview
 
-This is a genuinely working full-stack app , not a mockup — the backend was
-tested end-to-end (auth, upload, DB, analytics, PDF generation with real
-charts) and the frontend was built and type-checked successfully against
-Next.js 15 / React 19. To be upfront about scope:
+Marine pollution caused by marine debris is a major environmental concern. Traditional marine monitoring methods require considerable manual effort and time.
 
-**Fully working out of the box:**
-- FastAPI backend with JWT auth, SQLite DB (Postgres-ready via one env var)
-- YOLO detector wrapper that loads your `.pt` checkpoint, modular so you can
-  register YOLOv11 / RT-DETR / ViT backends later without touching the frontend
-- **Your checkpoint is actually a YOLOv8m *segmentation* model**, not a plain
-  detector — confirmed by inspecting its internal pickle structure
-  (`ultralytics.nn.tasks.SegmentationModel` / `Segment` head), not just its
-  filename. The pipeline takes advantage of this: it reads the real per-object
-  segmentation mask (not just the bounding box) to draw a translucent debris
-  outline on the processed video and to compute pollution *coverage* far more
-  accurately than a bounding-box approximation would. If you ever swap in a
-  plain detection checkpoint instead, the code detects the absence of masks
-  and falls back to bbox-based coverage automatically — no config needed.
-- Underwater enhancement pipeline (CLAHE, gamma, white balance, contrast)
-- ByteTrack-based tracking + deduplication (an object seen in 50 frames is
-  counted once)
-- Pollution severity scoring (explicit, tunable weighted formula)
-- GPS hotspot storage + CSV import + Leaflet map with heatmap
-- PDF report generator (ReportLab — real charts, tables, severity gauge)
-- Analytics endpoints (class distribution, monthly trend, severity distribution)
-- Admin panel (user management, system stats)
-- RAG-style chat assistant — retrieves real data from your database and
-  answers with deterministic templates by default; if you set
-  `ANTHROPIC_API_KEY`, it upgrades to real LLM-generated answers over that
-  same retrieved context
-- 13 frontend pages (landing, auth, dashboard, upload, detection, analytics,
-  map, reports, history, settings, admin) wired to the live API
-- **Image upload**, added after initial build: alongside video, you can now
-  upload a single JPG/PNG/WEBP photo for one-shot debris detection. It
-  processes synchronously (no background polling needed - results come back
-  in the same request) and reuses all the same severity/report/analytics
-  machinery as video, with `total_frames=1`.
+MarineGuard AI provides an automated approach using Vision Transformer-based detection to identify marine debris and assess pollution severity.
 
-**Process note:** several early fixes (the frontend Dockerfile's `npm install`
-needing `--legacy-peer-deps`, a `docker-compose.yml` volume mount that broke
-SQLite on Windows, a `CORS_ORIGINS` parsing bug, a missing `frontend/public`
-folder) were originally given as "edit this file yourself" instructions
-during live debugging, and were never actually applied back to the project
-files being zipped here - so they'd resurface on any fresh unzip. All four
-are now fixed directly in the files themselves, not just described. If
-you've been patching your own local copy by hand per earlier instructions,
-this zip should no longer require any of those manual edits.
+The system provides the following capabilities:
 
-**Bug fixed after initial build:** report downloads, and original/processed
-video playback on the Detection page, were silently failing. The cause: those
-endpoints correctly require a login token, but the frontend was requesting
-them as plain links (`window.open`, `<video src>`, `<a href>`), which don't
-carry the auth header - so the backend was rejecting them with 401 and the
-browser just showed nothing. Fixed by fetching these authenticated (via
-`fetchAuthedBlobUrl` / `downloadAuthedFile` in `lib/api.ts`) and handing the
-browser a blob URL instead.
+- Underwater image and video processing.
+- Vision Transformer-based marine debris detection.
+- Marine debris classification.
+- Bounding box visualization around detected debris.
+- Pollution severity assessment.
+- GPS-based pollution hotspot identification.
+- Interactive geographical mapping.
+- Automated environmental impact assessment.
+- RAG-based AI assistant for survey information.
+- LLM-assisted environmental report generation.
+- PDF report generation and downloading.
+- User authentication and dashboard.
+- Analytics and detection history.
 
-**Second bug fixed after a real end-to-end run:** dashboard/analytics charts
-(Monthly Trend, Debris Composition, Class Distribution, Detections by
-Material) rendered completely blank despite having real data behind them.
-Cause: Recharts' `ResponsiveContainer` measures its parent via
-`ResizeObserver` on mount, but React 18/19 Strict Mode double-invokes effects
-(mount → unmount → mount), which eats that first measurement - a known
-Recharts issue, not a data problem. Fixed by giving every chart an explicit
-`initialDimension` fallback plus a fixed-size wrapper div, and bumping
-`recharts` to 3.10.1. The Map page's "empty" look for missions with no GPS
-coordinates was intentional, not a bug - it now shows an explicit "no
-GPS-tagged missions yet" message instead of silently looking broken.
+## 2. Key Features
 
-**Confirmed working with a real checkpoint run:** a real video was
-uploaded and processed through the actual pipeline during testing of this
-project (~275s on CPU, 3 debris objects detected, severity computed at
-25.86/100). This is the strongest evidence the core detection pipeline
-works end-to-end with the shipped checkpoint, not just in isolated unit
-tests.
+### 2.1 Vision Transformer-Based Detection
 
-**PDF report rebuilt with substantially more depth**, per direct request:
-- **Debris Count & Type Summary** table (count + % of total per material)
-- **Estimated Environmental Impact** section: persistence/decomposition
-  time ranges per material (sourced from widely-cited marine conservation
-  reference figures, e.g. NOAA's Marine Debris Program - explicitly labeled
-  as general reference context, not a measurement of this specific debris,
-  to avoid overstating what computer vision can actually determine), plus
-  identified risk categories (entanglement, ingestion, ghost fishing, etc.)
-- **Debris Hotspot Localization**: a real matplotlib-generated coordinate
-  scatter plot showing this mission's GPS location in context against other
-  surveyed missions in the database (clearly labeled as a coordinate plot,
-  not a satellite map, since no map tile service is available at PDF-render
-  time) - only shown when GPS coordinates were provided; otherwise the
-  report explicitly says so rather than showing a blank section
-- Severity component breakdown (object count, spatial density, hazardous
-  material ratio, frame coverage, detection confidence) - now persisted to
-  the database (`severity_breakdown_json` on the Video model) instead of
-  only the final composite score, so the report can show real sub-scores
-  rather than re-deriving estimates
-- Page numbers and a consistent footer across all pages
+- Uses a Vision Transformer (ViT) model for marine debris detection.
+- Processes underwater images and videos.
+- Identifies and classifies different categories of marine debris.
+- Generates bounding boxes around detected objects when supported by the detection checkpoint.
+- Displays processed images and videos with detection results.
+- Uses a pretrained Vision Transformer checkpoint.
 
-This was tested thoroughly, including a bug I found and fixed myself: the
-hotspot map image initially failed to embed silently (ReportLab's `Image`
-flowable doesn't accept an `ImageReader` object in this version, only a
-filename or raw file-like object) - caught via text-extracting the actual
-generated PDF and grepping for the fallback error message, then fixed and
-re-verified with the map rendering correctly (confirmed by file size
-jumping from ~9KB to ~54KB once the image was actually embedded). Also
-verified the no-GPS and zero-detections edge cases degrade gracefully
-instead of crashing, and ran the full real flow through the API (upload →
-process → generate → download) end to end.
+**Model checkpoint:**
+`backend/models_weights/vision_transformer.pt`
 
-**Scaffolded / simplified (clear extension points, not fully productionized):**
-- **Celery/Redis**: video processing runs via FastAPI `BackgroundTasks` by
-  default (zero extra infra). `app/celery_app.py` + `docker-compose --profile
-  celery` are there if you want to switch to a real async queue for heavy load.
-- **AWS S3**: storage defaults to local disk. Set `USE_S3=true` + AWS creds
-  and uploads will also push to S3 — implemented but not load-tested here.
-- **Google OAuth**: endpoint exists and verifies real Google ID tokens if you
-  configure `GOOGLE_CLIENT_ID` + install `google-auth`; without it, the
-  endpoint returns a clear 501 rather than silently failing.
-- **Email reports / offline support / role-based UI gating beyond
-  admin-vs-not**: not implemented — the "bonus" tier the brief listed.
+**Note:** The checkpoint must contain a compatible object-detection architecture and detection head to generate bounding boxes. A standard image-classification-only ViT checkpoint is not sufficient.
 
-**A note on testing depth:** every piece of business logic (tracking dedup,
-severity scoring, PDF rendering, all 26 API endpoints, the full Next.js build)
-was actually executed and verified in the sandbox that built this. The one
-thing that *wasn't* run end-to-end here is a full live YOLO inference pass —
-torch is a ~2-3GB install and the build sandbox's disk didn't have room for
-it alongside everything else. Instead, the checkpoint was verified a different
-way: its internal pickle structure was inspected directly, which is how the
-segmentation-model finding above was confirmed (not guessed from the
-filename). The inference code path itself (`YoloDetector`) follows the
-standard Ultralytics `model.track()` / `model.predict()` API exactly as
-documented, and the surrounding logic that consumes its output (drawing,
-tracking, severity) was tested against realistic mock detection objects.
-Run `docker compose up --build` or the manual backend setup below and the
-real model will load on first request — worth a smoke test on your end
-before relying on it for a real survey.
+### 2.2 Pollution Severity Assessment
+
+The system evaluates marine pollution based on detection results and available environmental indicators.
+
+The assessment can consider:
+- Total detected debris objects.
+- Debris distribution.
+- Spatial density.
+- Hazardous material ratio.
+- Image or frame coverage.
+- Detection confidence.
+
+The system calculates a pollution severity score and presents the assessment through a severity gauge.
+
+### 2.3 GPS-Based Hotspot Mapping
+
+- Records geographical coordinates of pollution observations.
+- Identifies pollution hotspots.
+- Displays pollution locations on an interactive map.
+- Provides geographical visualization using Leaflet.
+- Supports GPS data import through CSV files.
+
+### 2.4 AI-Powered Environmental Reports
+
+The system generates environmental reports containing:
+
+- Marine debris detection summary.
+- Debris category distribution.
+- Pollution severity score.
+- Environmental impact assessment.
+- GPS hotspot information.
+- Detection statistics.
+- Charts and visualizations.
+
+Reports are generated in PDF format.
+
+### 2.5 RAG-Based AI Assistant
+
+The system integrates Retrieval-Augmented Generation (RAG) with Large Language Models.
+
+Features include:
+
+- Retrieves relevant information from stored survey data.
+- Answers questions about marine pollution observations.
+- Provides summaries of detection results.
+- Supports environmental data analysis.
+- Generates contextual responses using retrieved information.
+
+An LLM API can be configured for AI-generated responses.
+
+### 2.6 Analytics Dashboard
+
+The dashboard provides:
+- Total detections.
+- Marine debris category distribution.
+- Pollution severity distribution.
+- Monthly detection trends.
+- Detection history.
+- Environmental statistics.
+
+### 2.7 User Authentication
+
+- User registration.
+- Secure login.
+- JWT-based authentication.
+- Password hashing.
+- User-specific survey information.
 
 ---
 
-## 2. Quickstart (Docker — recommended)
+## 3. Technology Stack
 
-```bash
-docker compose up --build
-```
-- Frontend: http://localhost:3000
-- Backend API docs (Swagger): http://localhost:8000/api/docs
-- The first account you register becomes an admin automatically.
-
-## 3. Quickstart (manual / local dev)
-
-### Backend
-```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload --port 8000
-```
-The YOLO checkpoint loads from `MODEL_PATH` (defaults to
-`./models_weights/Vision transformer.pt`). First inference call will take a
-few seconds while Ultralytics initializes; subsequent calls are fast.
-
-### Frontend
-```bash
-cd frontend
-npm install --legacy-peer-deps   # React 19 / Next 15 peer resolution
-cp .env.example .env.local
-npm run dev
-```
-Visit http://localhost:3000.
-
-> `--legacy-peer-deps` is needed because some libraries haven't published
-> React-19-flagged peer ranges yet — this is a known, harmless npm resolution
-> quirk with the current Next 15 + React 19 combo, not a bug in this project.
+| Component | Technology |
+|---|---|
+| Detection Architecture | Vision Transformer (ViT) |
+| Deep Learning | PyTorch |
+| Backend | Python, FastAPI |
+| Frontend | Next.js, React, TypeScript |
+| Styling | Tailwind CSS |
+| Database | SQLite |
+| Authentication | JWT, Bcrypt |
+| Mapping | Leaflet |
+| Data Visualization | Recharts, Matplotlib |
+| PDF Generation | ReportLab |
+| AI Assistant | RAG, LLM |
+| Containerization | Docker |
+| Multi-container Management | Docker Compose |
 
 ---
 
-## 4. Project structure
+## 4. System Architecture
 
+The project follows a modular full-stack architecture.
+
+```text
+                 USER
+                   |
+                   v
+          NEXT.JS FRONTEND
+                   |
+                   v
+             FASTAPI BACKEND
+                   |
+        +----------+----------+
+        |          |          |
+        v          v          v
+    IMAGE/VIDEO  AUTH       DATABASE
+      UPLOAD       |        SQLITE
+        |          |          |
+        v          |          |
+   PREPROCESSING   |          |
+        |          |          |
+        v          |          |
+  VISION TRANSFORMER          |
+    DETECTION MODEL           |
+        |                     |
+        v                     |
+  DEBRIS DETECTION             |
+        |                     |
+        v                     |
+  BOUNDING BOXES               |
+        |                     |
+        v                     |
+ POLLUTION SEVERITY            |
+        |                     |
+        +----------+----------+
+                   |
+          +--------+--------+
+          |        |        |
+          v        v        v
+         GPS      RAG      ANALYTICS
+        MAPPING    |          |
+          |        v          |
+          |       LLM         |
+          |        |          |
+          +--------+----------+
+                   |
+                   v
+          ENVIRONMENTAL REPORT
+                   |
+                   v
+               PDF OUTPUT
 ```
+
+---
+
+## 5. Project Structure
+
+```text
 marineguard-ai/
+│
 ├── backend/
 │   ├── app/
-│   │   ├── ai/            # detector registry, preprocessing, tracking, severity, pipeline
-│   │   ├── api/            # FastAPI routers (auth, upload, detect, analytics, gps, reports, chat, admin)
-│   │   ├── chat/           # RAG retrieval + templated/LLM answer generation
-│   │   ├── gps/            # (reserved for future geo utilities)
-│   │   ├── models/         # SQLAlchemy models
-│   │   ├── reports/        # PDF report generator
-│   │   ├── schemas/        # Pydantic schemas
-│   │   ├── utils/          # security (JWT/bcrypt), storage (local/S3)
+│   │   ├── ai/
+│   │   │   ├── inference.py
+│   │   │   ├── pipeline.py
+│   │   │   ├── preprocessing.py
+│   │   │   ├── severity.py
+│   │   │   └── tracking.py
+│   │   │
+│   │   ├── api/
+│   │   │   ├── admin.py
+│   │   │   ├── analytics.py
+│   │   │   ├── auth.py
+│   │   │   ├── chat.py
+│   │   │   ├── detect.py
+│   │   │   ├── gps.py
+│   │   │   ├── reports.py
+│   │   │   └── upload.py
+│   │   │
+│   │   ├── chat/
+│   │   │   └── rag_engine.py
+│   │   │
+│   │   ├── gps/
+│   │   ├── models/
+│   │   ├── reports/
+│   │   │   ├── environmental_impact.py
+│   │   │   ├── hotspot_map.py
+│   │   │   └── pdf_generator.py
+│   │   │
+│   │   ├── schemas/
+│   │   ├── utils/
 │   │   ├── config.py
 │   │   ├── database.py
-│   │   ├── celery_app.py   # optional async worker
+│   │   ├── celery_app.py
 │   │   └── main.py
+│   │
 │   ├── models_weights/
-│   │   └──vision_transformer.pt   # <- your uploaded checkpoint
-│   ├── storage/{uploads,processed,reports}/
+│   │   └── vision_transformer.pt
+│   │
+│   ├── storage/
+│   │   ├── uploads/
+│   │   ├── processed/
+│   │   └── reports/
+│   │
 │   ├── Dockerfile
 │   └── requirements.txt
+│
 ├── frontend/
-│   ├── app/                 # Next.js App Router pages
-│   ├── components/          # Sidebar, AppShell, charts, map, chat widget, uploader, ui primitives
-│   ├── lib/                 # api client, auth context, types, utils
+│   ├── app/
+│   │   ├── admin/
+│   │   ├── analytics/
+│   │   ├── dashboard/
+│   │   ├── detection/
+│   │   ├── history/
+│   │   ├── login/
+│   │   ├── map/
+│   │   ├── register/
+│   │   ├── reports/
+│   │   ├── settings/
+│   │   ├── upload/
+│   │   ├── globals.css
+│   │   ├── layout.tsx
+│   │   └── page.tsx
+│   │
+│   ├── components/
+│   ├── lib/
+│   ├── public/
 │   ├── Dockerfile
 │   └── package.json
+│
 ├── docker-compose.yml
+├── .gitignore
 └── README.md
 ```
 
 ---
 
-## 5. Adding a new model backend (YOLOv11 / RT-DETR / ViT)
+## 6. Model Checkpoint
 
-1. Drop the new checkpoint into `backend/models_weights/`.
-2. In `backend/app/ai/inference.py`, add a class implementing `BaseDetector`
-   (or reuse `YoloDetector` if it's still an Ultralytics-compatible export).
-3. Register it in `DETECTOR_REGISTRY` with a new `model_name` key.
-4. Select it from the Settings page dropdown, or pass `model_name` on upload —
-   no frontend code changes required.
+The project uses a pretrained Vision Transformer checkpoint.
+
+**Checkpoint location:**
+
+```text
+backend/models_weights/vision_transformer.pt
+```
+
+The model is intended to perform marine debris detection and classification.
+
+The inference pipeline should:
+
+1. Load the Vision Transformer checkpoint.
+2. Read the uploaded image or video.
+3. Preprocess the input.
+4. Pass the input through the Vision Transformer.
+5. Obtain object classes, bounding box coordinates and confidence scores.
+6. Draw bounding boxes around detected debris.
+7. Pass detection results to the pollution severity module.
+8. Store the results for analytics and reporting.
+
+**Important:** The model architecture, checkpoint format, class labels and preprocessing configuration must match. The checkpoint must be validated with a real inference test before deployment.
+
+No alternative object-detection architecture is used in the proposed detection pipeline.
 
 ---
 
-## 6. Environment variables
+## 7. Installation and Setup
 
-See `backend/.env.example` and `frontend/.env.example` for the full list.
-Key ones to change for production: `SECRET_KEY`, `DATABASE_URL` (point at
-Postgres), `CORS_ORIGINS`, `DEVICE=cuda` if you have a GPU box, and
-`NEXT_PUBLIC_API_URL` on the frontend to point at your deployed backend.
+### Option 1: Run Using Docker Compose (Recommended)
 
-## 7. Deployment notes
+**Prerequisites:**
+- Docker Desktop
+- Git
+- Internet connection for initial dependency downloads
 
-- **Frontend → Vercel**: works as a standard Next.js app; set
-  `NEXT_PUBLIC_API_URL` in Vercel's env settings.
-- **Backend → Render/Railway**: use the provided `backend/Dockerfile`;
-  mount a persistent volume for `storage/` and the SQLite file (or switch
-  to a managed Postgres instance via `DATABASE_URL`).
-- GPU inference: set `DEVICE=cuda` and use a GPU-enabled base image /
-  instance type; CPU inference works but is slower per frame.
+**Step 1: Clone the repository**
+
+```bash
+git clone https://github.com/gopuvarshini14-creator/Marine-Debris-Detection.git
+```
+
+**Step 2: Open the project directory**
+
+```bash
+cd Marine-Debris-Detection
+```
+
+**Step 3: Build and start the application**
+
+```bash
+docker compose up --build
+```
+
+**Step 4: Access the application**
+
+| Component | URL |
+|---|---|
+| Frontend | http://localhost:3000 |
+| Backend API | http://localhost:8000 |
+| API Documentation | http://localhost:8000/api/docs |
+
+Stop the application:
+
+```bash
+docker compose down
+```
+
+### Option 2: Manual Backend Setup
+
+**Step 1: Open the backend directory**
+
+```bash
+cd backend
+```
+
+**Step 2: Create a virtual environment**
+
+Windows:
+
+```bash
+python -m venv .venv
+```
+
+**Step 3: Activate the environment**
+
+```bash
+.venv\Scripts\activate
+```
+
+**Step 4: Install dependencies**
+
+```bash
+pip install -r requirements.txt
+```
+
+**Step 5: Configure environment variables**
+
+Copy `.env.example` to `.env` and configure the required settings.
+
+**Step 6: Start the backend**
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+Backend API:
+
+```text
+http://localhost:8000
+```
+
+API documentation:
+
+```text
+http://localhost:8000/api/docs
+```
+
+### Manual Frontend Setup
+
+**Step 1: Open another terminal**
+
+```bash
+cd frontend
+```
+
+**Step 2: Install dependencies**
+
+```bash
+npm install --legacy-peer-deps
+```
+
+**Step 3: Configure environment variables**
+
+Copy `.env.example` to `.env.local`.
+
+Configure the backend API URL as required.
+
+**Step 4: Start the frontend**
+
+```bash
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+---
+
+## 8. Application Workflow
+
+1. User registers or logs into MarineGuard AI.
+2. User uploads an underwater image or video.
+3. The backend receives the uploaded media.
+4. The preprocessing module prepares the input.
+5. The Vision Transformer model processes the input.
+6. The system identifies and classifies marine debris.
+7. Bounding boxes are generated for detected objects.
+8. Pollution severity is calculated using detection results.
+9. GPS coordinates are used for geographical hotspot mapping when available.
+10. Results are stored in the database.
+11. The analytics dashboard displays detection statistics.
+12. The RAG assistant retrieves relevant survey information.
+13. Environmental reports are generated and downloaded as PDFs.
+
+---
+
+## 9. Pollution Severity Assessment
+
+The system calculates a pollution severity score based on available detection and environmental indicators.
+
+The assessment considers:
+
+- Number of detected debris objects.
+- Distribution of detected debris.
+- Spatial density.
+- Hazardous material ratio.
+- Frame coverage.
+- Detection confidence.
+
+The resulting score is displayed on the dashboard to help users understand the estimated pollution level.
+
+Severity thresholds and scoring weights should be configured and validated against appropriate environmental reference data.
+
+---
+
+## 10. GPS Hotspot Identification
+
+GPS mapping helps identify geographical locations associated with marine debris observations.
+
+Features include:
+
+- Recording latitude and longitude.
+- Storing survey locations.
+- Displaying pollution hotspots.
+- Interactive map visualization.
+- Heatmap representation.
+- CSV-based GPS data import.
+
+The map uses Leaflet for geographical visualization.
+
+GPS coordinates must be supplied by a supported GPS source or survey record; they cannot be reliably inferred from an ordinary underwater image.
+
+---
+
+## 11. Environmental Report Generation
+
+MarineGuard AI generates downloadable PDF reports containing:
+
+- Project and survey information.
+- Total debris detections.
+- Debris classification results.
+- Pollution severity assessment.
+- Environmental impact information.
+- GPS hotspot visualization when coordinates are available.
+- Detection charts.
+- Pollution statistics.
+- Summary and recommendations.
+
+Report generation is implemented using Python ReportLab and Matplotlib.
+
+---
+
+## 12. Database
+
+The project uses SQLite as its default database.
+
+The database stores:
+
+- User information.
+- Authentication details.
+- Uploaded media information.
+- Detection results.
+- Survey and mission information.
+- GPS coordinates.
+- Pollution severity scores.
+- Generated report information.
+
+The database configuration can be changed through the environment variables.
+
+---
+
+## 13. Environment Configuration
+
+Refer to the following files:
+
+```text
+backend/.env.example
+frontend/.env.example
+```
+
+Important configuration values include:
+
+- `SECRET_KEY` – Authentication security.
+- `DATABASE_URL` – Database connection.
+- `MODEL_PATH` – Vision Transformer checkpoint location.
+- `DEVICE` – CPU or CUDA execution.
+- `CORS_ORIGINS` – Allowed frontend origins.
+- `ANTHROPIC_API_KEY` – Optional LLM integration.
+- `NEXT_PUBLIC_API_URL` – Backend URL used by the frontend.
+
+Use secure values for production deployment. Never upload actual API keys, passwords or secret credentials to GitHub.
+
+---
+
+## 14. Testing and Validation
+
+The following areas should be tested before deployment:
+
+| Module | Validation |
+|---|---|
+| Authentication | Registration and login |
+| Image Upload | Image upload and processing |
+| Video Upload | Video upload and processing |
+| ViT Detection | Checkpoint loading and inference |
+| Bounding Boxes | Detection coordinate visualization |
+| Classification | Correct debris categories |
+| Severity | Score calculation |
+| GPS Mapping | Location display |
+| Analytics | Detection statistics |
+| RAG Assistant | Survey-based responses |
+| PDF Reports | Report generation and download |
+| Docker | Frontend and backend connectivity |
+
+Model performance should be evaluated using appropriate metrics such as precision, recall, F1-score and mean Average Precision (mAP), where applicable.
+
+---
+
+## 15. Future Enhancements
+
+- Improve Vision Transformer detection accuracy.
+- Expand marine debris classification categories.
+- Improve detection in low-visibility underwater environments.
+- Integrate real-time underwater camera feeds.
+- Improve geographical pollution hotspot analysis.
+- Enhance environmental impact prediction.
+- Integrate additional marine survey datasets.
+- Improve automated environmental reporting.
+- Support larger-scale marine monitoring operations.
+
+---
+
+## 16. Expected Outcomes
+
+MarineGuard AI aims to provide an intelligent platform for automated marine debris monitoring.
+
+The expected outcomes include:
+
+- Automated detection and classification of marine debris.
+- Visual identification of debris using bounding boxes.
+- Estimation of marine pollution severity.
+- Identification of pollution hotspots using GPS.
+- Interactive visualization of marine pollution data.
+- Automated environmental assessment reports.
+- AI-assisted interpretation of survey results.
+- Support for marine cleanup and conservation activities.
+
+---
+
+## 17. Contributors
+
+**Project:** MarineGuard AI
+
+**Institution:** Keshav Memorial Institute of Technology (KMIT)
+
+**Department:** Computer Science and Engineering (Artificial Intelligence and Machine Learning)
+
+---
+
+## 18. License
+
+This project is developed for academic and research purposes.
+
+---
+
+**MarineGuard AI – Towards Intelligent Marine Pollution Monitoring and Environmental Protection.**

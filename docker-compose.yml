@@ -1,0 +1,50 @@
+version: "3.9"
+
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/storage:/app/storage
+    environment:
+      - ENV=production
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-in-production}
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///./storage/marineguard.db}
+      - MODEL_PATH=./models_weights/vision_transformer.pt
+      - DEVICE=cpu
+      - REDIS_URL=redis://redis:6379/0
+      - USE_CELERY=false
+      - CORS_ORIGINS=http://localhost:3000
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # Optional async worker - only needed if USE_CELERY=true above.
+  celery_worker:
+    build: ./backend
+    command: celery -A app.celery_app worker --loglevel=info
+    volumes:
+      - ./backend/storage:/app/storage
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - MODEL_PATH=./models_weights/vision_transfomer.pt
+    depends_on:
+      - redis
+    profiles: ["celery"]  # `docker compose --profile celery up` to enable
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
